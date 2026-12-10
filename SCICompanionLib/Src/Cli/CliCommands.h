@@ -382,10 +382,9 @@ namespace cli
         std::string palette = "keep";       // keep or replace
         std::string paletteRange;
         bool allowUnusedIndices = false;
-        // A pixel can change to or from the skip colour of its cel.
-        bool allowSkipChanges = false;
-        // With --in-dir: an image can have another size than its cel.
-        bool allowSizeChanges = false;
+        // Each cel keeps its size and its placement, and the pixels of its
+        // skip colour stay where they are.
+        bool preserveShape = false;
         std::string outDir;
     };
 
@@ -396,9 +395,10 @@ namespace cli
     // gives a view and the files of its cels; a CRC-32 in it that is not
     // that of the view in the game is a warning. A view with no change (no
     // byte would be another byte) is a warning, and gets no patch file.
-    // --allow-skip-changes and --allow-size-changes turn off the checks of
-    // ViewImportAllow; with --allow-size-changes, a cel gets the size of its
-    // image and the placement of its [[cel]] in the .toml file.
+    // With --in-dir, a cel gets the size of its image and the placement of
+    // its [[cel]] in the .toml file; the pixels of a cel can change to or
+    // from its skip colour. Each such change is a warning. --preserve-shape
+    // makes them errors (ViewImportChecks).
     //
     // After a run, the output folder has the patch file of a named view only
     // when this run changed the view: a view that fails, or that has no
@@ -412,8 +412,7 @@ namespace cli
     // when the run cannot start: the output folder or the input folder does
     // not exist (NotFound), the output folder is the game folder or a
     // folder inside it, the view is not a number of a view of the game, the
-    // input folder has no .toml file, or --allow-size-changes has no
-    // --in-dir (Usage).
+    // input folder has no .toml file (Usage).
     sci::Result<ExitCode> RunViewImport(GameSession &session, const ViewImportOptions &options, const CommonOptions &common, CliOutput &output);
 
     // scic view palette (plan section 4.9).

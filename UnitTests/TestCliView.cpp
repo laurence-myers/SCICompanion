@@ -1910,11 +1910,12 @@ namespace UnitTests
             // A mirror loop, and a cel that the view does not store.
             Assert::IsTrue(Has(run({ "--loop", "1" }).err, "loop 1 mirrors loop 0, so it stores no cel; its cels are those of loop 0"));
             Assert::IsTrue(Has(run({ "--cel", "5" }).err, "the view stores no cel 5 of loop 0"));
-            // Another size.
-            Assert::IsTrue(Has(run({ "--loop", "2" }).err, "has 5 x 3 pixels, and cel 0 of loop 2 has 3 x 2 [usage]"));
-            // A pixel of the skip colour that moves.
+            // Another size: one image has no [[cel]] to give the placement.
+            Assert::IsTrue(Has(run({ "--loop", "2" }).err, "has 5 x 3 pixels, and cel 0 of loop 2 has 3 x 2: a cel can change its size only with its [[cel]] in a .toml file (--in-dir), which gives its placement [usage]"));
+            Assert::IsTrue(Has(run({ "--loop", "2", "--preserve-shape" }).err, "has 5 x 3 pixels, and cel 0 of loop 2 has 3 x 2 (--preserve-shape keeps the size of each cel) [usage]"));
+            // A pixel of the skip colour that moves, with --preserve-shape.
             ChangeBmp(image, [](IndexedBmp &bmp) { bmp.pixels[3] = 0; });
-            Assert::IsTrue(Has(run({}).err, "1 pixel changes to or from the skip colour 0 of cel 0 of loop 0 (the first at 3,0)"));
+            Assert::IsTrue(Has(run({ "--preserve-shape" }).err, "1 pixel changes to or from the skip colour 0 of cel 0 of loop 0 (the first at 3,0)"));
             // An entry that the view and palette 999 do not mark as used.
             ChangeBmp(image, [](IndexedBmp &bmp) { bmp.pixels[3] = 13; bmp.pixels[4] = 150; });
             Assert::IsTrue(Has(run({}).err, "1 pixel of cel 0 of loop 0 has palette entries that the view and palette 999 do not mark as used: 150 (--allow-unused-indices makes this a warning)"));
@@ -2046,7 +2047,6 @@ namespace UnitTests
                 { { "view", "import", _gameFolder, "--view", "5", "--image", image, "--out-dir", _patches }, "the game has no view 5" },
                 { { "view", "import", _gameFolder, "--in-dir", _patches, "--out-dir", folder }, "the input folder has no .toml file of scic view export" },
                 { { "view", "import", _gameFolder, "--in-dir", folder, "--out-dir", _gameFolder }, "the output folder is the game folder" },
-                { { "view", "import", _gameFolder, "--view", "500", "--image", image, "--allow-size-changes", "--out-dir", _patches }, "--allow-size-changes needs --in-dir" },
             };
             for (const auto &test : cases)
             {
@@ -2082,7 +2082,7 @@ namespace UnitTests
 
             WriteFileText(_patches + "\\500.v56", "old");
             ChangeBmp(folder + "\\500.l0.c0.bmp", [](IndexedBmp &image) { image.pixels[3] = 0; });
-            cli::StringConsole failed = Expect(6, { "view", "import", _gameFolder, "--in-dir", folder, "--out-dir", _patches });
+            cli::StringConsole failed = Expect(6, { "view", "import", _gameFolder, "--in-dir", folder, "--preserve-shape", "--out-dir", _patches });
             Assert::IsTrue(Has(failed.err, "Removed " + _patches + "\\500.v56 of an earlier run: view 500 failed"), Wide(failed.err).c_str());
             Assert::IsTrue(FileNamesOf(_patches).empty());
         }
@@ -2232,11 +2232,11 @@ namespace UnitTests
             return flipped;
         }
 
-        // Pixels that change to or from the skip colour: refused with the
-        // message of the check, and taken with --allow-skip-changes. The view
-        // exports back to the images that went in, and the mirror loop shows
-        // the new cel.
-        TEST_METHOD(Import_SkipChanges_NeedTheOption)
+        // Pixels that change to or from the skip colour: refused with
+        // --preserve-shape, and taken with a warning for each cel without it.
+        // The view exports back to the images that went in, and the mirror
+        // loop shows the new cel.
+        TEST_METHOD(Import_SkipChanges_AreWarnings)
         {
             const std::string folder = ExportView500();
             // Cel 0 of loop 0 (skip colour 0) gets a pixel of the skip
@@ -2245,18 +2245,16 @@ namespace UnitTests
             ChangeBmp(folder + "\\500.l0.c1.bmp", [](IndexedBmp &image) { image.pixels[0] = 20; });
             const std::map<std::string, std::vector<uint8_t>> images = CelPixelsIn(folder);
 
-            cli::StringConsole refused = Expect(6, { "view", "import", _gameFolder, "--in-dir", folder, "--out-dir", _patches });
+            cli::StringConsole refused = Expect(6, { "view", "import", _gameFolder, "--in-dir", folder, "--preserve-shape", "--out-dir", _patches });
             Assert::IsTrue(Has(refused.err, "1 pixel changes to or from the skip colour 0 of cel 0 of loop 0 (the first at 3,0); the pixels of the skip colour must stay where they are [usage]"), Wide(refused.err).c_str());
             Assert::IsTrue(FileNamesOf(_patches).empty());
-            // --allow-size-changes does not turn off the check for a cel that
-            // keeps its size.
-            cli::StringConsole sizeOnly = Expect(6, { "view", "import", _gameFolder, "--in-dir", folder, "--allow-size-changes", "--out-dir", _patches });
-            Assert::IsTrue(Has(sizeOnly.err, "the pixels of the skip colour must stay where they are"), Wide(sizeOnly.err).c_str());
-            Assert::IsTrue(FileNamesOf(_patches).empty());
 
-            cli::StringConsole console = Expect(0, { "view", "import", _gameFolder, "--in-dir", folder, "--allow-skip-changes", "--out-dir", _patches });
+            cli::StringConsole console = Expect(0, { "view", "import", _gameFolder, "--in-dir", folder, "--out-dir", _patches });
 
             Assert::IsTrue(Has(console.err, "Imported 1 of 1 view (3 cels) into "), Wide(console.err).c_str());
+            Assert::IsTrue(Has(console.err, "scic: warning: view 500: ") && Has(console.err, "500.l0.c0.bmp: 1 pixel changes to or from the skip colour 0 of cel 0 of loop 0 (the first at 3,0)\n"), Wide(console.err).c_str());
+            Assert::IsTrue(Has(console.err, "500.l0.c1.bmp: 1 pixel changes to or from the skip colour 255 of cel 1 of loop 0 (the first at 0,0)\n"), Wide(console.err).c_str());
+            Assert::IsFalse(Has(console.err, "500.l2.c0.bmp"), Wide(console.err).c_str());
             const std::string again = ExportWithPatches("again");
             Assert::IsTrue(images == CelPixelsIn(again));
             sci::Result<ViewSidecar> sidecar = ReadViewSidecarFile(again + "\\500.toml");
@@ -2270,16 +2268,17 @@ namespace UnitTests
 
         // One image (--view and --image) with a pixel that changes to the
         // skip colour.
-        TEST_METHOD(Import_OneImage_SkipChanges_NeedTheOption)
+        TEST_METHOD(Import_OneImage_SkipChanges_AreWarnings)
         {
             const std::string folder = ExportView500();
             const std::string image = folder + "\\500.l0.c0.bmp";
             ChangeBmp(image, [](IndexedBmp &bmp) { bmp.pixels[3] = 0; });
 
-            cli::StringConsole refused = Expect(6, { "view", "import", _gameFolder, "--view", "500", "--image", image, "--out-dir", _patches });
-            Expect(0, { "view", "import", _gameFolder, "--view", "500", "--image", image, "--allow-skip-changes", "--out-dir", _patches });
+            cli::StringConsole refused = Expect(6, { "view", "import", _gameFolder, "--view", "500", "--image", image, "--preserve-shape", "--out-dir", _patches });
+            cli::StringConsole taken = Expect(0, { "view", "import", _gameFolder, "--view", "500", "--image", image, "--out-dir", _patches });
 
             Assert::IsTrue(Has(refused.err, "1 pixel changes to or from the skip colour 0 of cel 0 of loop 0"), Wide(refused.err).c_str());
+            Assert::IsTrue(Has(taken.err, "scic: warning: view 500: ") && Has(taken.err, "1 pixel changes to or from the skip colour 0 of cel 0 of loop 0 (the first at 3,0)"), Wide(taken.err).c_str());
             Assert::IsTrue(ReadIndexedBmpFile(image)->pixels == PixelsWithPatches(0, 0));
         }
 
@@ -2305,7 +2304,7 @@ namespace UnitTests
             }
             WriteFileText(folder + "\\500.toml", text);
 
-            Expect(0, { "view", "import", _gameFolder, "--in-dir", folder, "--allow-size-changes", "--out-dir", _patches });
+            Expect(0, { "view", "import", _gameFolder, "--in-dir", folder, "--out-dir", _patches });
 
             sci::Result<ViewSidecar> sidecar = ReadViewSidecarFile(ExportWithPatches("again") + "\\500.toml");
             AssertOk(sidecar);
@@ -2313,13 +2312,12 @@ namespace UnitTests
             Assert::IsTrue((cel.width == 5) && (cel.height == 4) && (cel.x == -2) && (cel.y == 3), Wide(ViewSidecarText(*sidecar)).c_str());
         }
 
-        // An image of another size than its cel: refused with the message of
-        // the size check, and taken with --allow-size-changes. The cel gets
-        // the size of the image and the placement of its [[cel]]; the skip
-        // pixels of such a cel can change with no other option. The view
-        // exports back to the images and the placement, and the mirror loop
-        // shows the new cel.
-        TEST_METHOD(Import_SizeChanges_NeedTheOption)
+        // An image of another size than its cel: refused with --preserve-shape,
+        // and taken with a warning without it. The cel gets the size of the
+        // image and the placement of its [[cel]]. The view exports back to
+        // the images and the placement, and the mirror loop shows the new
+        // cel.
+        TEST_METHOD(Import_SizeChanges_AreWarnings)
         {
             const std::string folder = ExportView500();
             // Cel 0 of loop 0 (5 x 3, at -2,3) grows by a ring of entry 15,
@@ -2339,18 +2337,20 @@ namespace UnitTests
             });
             const std::map<std::string, std::vector<uint8_t>> images = CelPixelsIn(folder);
 
-            cli::StringConsole refused = Expect(6, { "view", "import", _gameFolder, "--in-dir", folder, "--out-dir", _patches });
-            Assert::IsTrue(Has(refused.err, "500.l0.c0.bmp has 7 x 5 pixels, and cel 0 of loop 0 has 5 x 3 [usage]"), Wide(refused.err).c_str());
+            cli::StringConsole refused = Expect(6, { "view", "import", _gameFolder, "--in-dir", folder, "--preserve-shape", "--out-dir", _patches });
+            Assert::IsTrue(Has(refused.err, "500.l0.c0.bmp has 7 x 5 pixels, and cel 0 of loop 0 has 5 x 3 (--preserve-shape keeps the size of each cel) [usage]"), Wide(refused.err).c_str());
             Assert::IsTrue(FileNamesOf(_patches).empty());
             // The size of the [[cel]], when it is not 0, is that of the image.
-            cli::StringConsole otherSize = Expect(6, { "view", "import", _gameFolder, "--in-dir", folder, "--allow-size-changes", "--out-dir", _patches });
+            cli::StringConsole otherSize = Expect(6, { "view", "import", _gameFolder, "--in-dir", folder, "--out-dir", _patches });
             Assert::IsTrue(Has(otherSize.err, "500.l0.c0.bmp has 7 x 5 pixels, and its [[cel]] in the .toml file has 5 x 3 [usage]"), Wide(otherSize.err).c_str());
             Assert::IsTrue(FileNamesOf(_patches).empty());
 
             SetSidecarCel(folder + "\\500.toml", 0, 0, 0, 0, -2, 4);
-            cli::StringConsole console = Expect(0, { "view", "import", _gameFolder, "--in-dir", folder, "--allow-size-changes", "--out-dir", _patches });
+            cli::StringConsole console = Expect(0, { "view", "import", _gameFolder, "--in-dir", folder, "--out-dir", _patches });
 
             Assert::IsTrue(Has(console.err, "Imported 1 of 1 view (3 cels) into "), Wide(console.err).c_str());
+            Assert::IsTrue(Has(console.err, "500.l0.c0.bmp: cel 0 of loop 0 changes its size from 5 x 3 to 7 x 5 pixels, and its placement from -2,3 to -2,4\n"), Wide(console.err).c_str());
+            Assert::IsFalse(Has(console.err, "skip colour"), Wide(console.err).c_str());
             const std::string again = ExportWithPatches("again");
             Assert::IsTrue(images == CelPixelsIn(again));
             sci::Result<ViewSidecar> sidecar = ReadViewSidecarFile(again + "\\500.toml");
@@ -2372,20 +2372,50 @@ namespace UnitTests
 
             // The game has the new view now: the files of its export give no
             // change.
-            cli::StringConsole noChange = Expect(0, { "view", "import", _gameFolder, "--in-dir", again, "--allow-size-changes", "--allow-skip-changes", "--out-dir", _patches });
+            cli::StringConsole noChange = Expect(0, { "view", "import", _gameFolder, "--in-dir", again, "--out-dir", _patches });
             Assert::IsTrue(Has(noChange.err, "view 500: the images have the pixels of the view: the view does not change, and gets no patch file"), Wide(noChange.err).c_str());
         }
 
-        // The images of export with no change, with both options: no change,
-        // and no patch file.
-        TEST_METHOD(Import_WithTheOptions_NoChange_GetsNoPatchFile)
+        // A [[cel]] with another placement and an image of the same size: the
+        // cel moves, with a warning. With --preserve-shape, the cel keeps its
+        // placement, and the view does not change.
+        TEST_METHOD(Import_PlacementChange_IsAWarning)
+        {
+            const std::string folder = ExportView500();
+            SetSidecarCel(folder + "\\500.toml", 0, 0, 5, 3, -2, 5);
+
+            cli::StringConsole kept = Expect(0, { "view", "import", _gameFolder, "--in-dir", folder, "--preserve-shape", "--out-dir", _patches });
+            Assert::IsTrue(Has(kept.err, "view 500: the images have the pixels of the view: the view does not change, and gets no patch file"), Wide(kept.err).c_str());
+            Assert::IsTrue(FileNamesOf(_patches).empty());
+
+            cli::StringConsole console = Expect(0, { "view", "import", _gameFolder, "--in-dir", folder, "--out-dir", _patches });
+
+            Assert::IsTrue(Has(console.err, "500.l0.c0.bmp: cel 0 of loop 0 changes its placement from -2,3 to -2,5\n"), Wide(console.err).c_str());
+            Assert::IsFalse(Has(console.err, "500.l0.c1.bmp") || Has(console.err, "500.l2.c0.bmp"), Wide(console.err).c_str());
+            sci::Result<ViewSidecar> sidecar = ReadViewSidecarFile(ExportWithPatches("again") + "\\500.toml");
+            AssertOk(sidecar);
+            Assert::IsTrue((sidecar->cels[0].x == -2) && (sidecar->cels[0].y == 5), Wide(ViewSidecarText(*sidecar)).c_str());
+        }
+
+        // The images of export with no change, with and without
+        // --preserve-shape: no change, no other warning, and no patch file.
+        TEST_METHOD(Import_NoChange_GetsNoPatchFile_WithAndWithoutPreserveShape)
         {
             const std::string folder = ExportView500();
 
-            cli::StringConsole console = Expect(0, { "view", "import", _gameFolder, "--in-dir", folder, "--allow-skip-changes", "--allow-size-changes", "--out-dir", _patches });
+            for (bool preserve : { false, true })
+            {
+                std::vector<std::string> args = { "view", "import", _gameFolder, "--in-dir", folder, "--out-dir", _patches };
+                if (preserve)
+                {
+                    args.push_back("--preserve-shape");
+                }
+                cli::StringConsole console = Expect(0, args);
 
-            Assert::IsTrue(Has(console.err, "scic: warning: view 500: the images have the pixels of the view: the view does not change, and gets no patch file"), Wide(console.err).c_str());
-            Assert::IsTrue(FileNamesOf(_patches).empty());
+                Assert::IsTrue(Has(console.err, "scic: warning: view 500: the images have the pixels of the view: the view does not change, and gets no patch file"), Wide(console.err).c_str());
+                Assert::IsFalse(Has(console.err, "changes its") || Has(console.err, "skip colour"), Wide(console.err).c_str());
+                Assert::IsTrue(FileNamesOf(_patches).empty());
+            }
         }
 
         // --palette replace with a cel of a new size: only the entries of the
@@ -2405,7 +2435,7 @@ namespace UnitTests
             });
             SetSidecarCel(folder + "\\500.toml", 2, 0, 4, 2, 1, 0);
 
-            Expect(0, { "view", "import", _gameFolder, "--in-dir", folder, "--allow-size-changes", "--palette", "replace", "--palette-range", "12-12", "--out-dir", _patches });
+            Expect(0, { "view", "import", _gameFolder, "--in-dir", folder, "--palette", "replace", "--palette-range", "12-12", "--out-dir", _patches });
 
             const std::string again = ExportWithPatches("again");
             sci::Result<ViewSidecar> sidecar = ReadViewSidecarFile(again + "\\500.toml");
@@ -2439,18 +2469,17 @@ namespace UnitTests
             image.image.width = 2;
             image.image.height = 3;
             image.image.pixels = { 255, 21, 22, 23, 24, 255 };
-            cli::ViewImportAllow allow;
-            allow.sizeChanges = true;
             std::vector<std::string> warnings;
 
-            sci::Result<std::vector<uint8_t>> noCel = cli::MakeViewImportData(sciVersion2, data, *description, used, { image }, cli::PicImportPalette(), allow, warnings);
+            sci::Result<std::vector<uint8_t>> noCel = cli::MakeViewImportData(sciVersion2, data, *description, used, { image }, cli::PicImportPalette(), cli::ViewImportChecks(), warnings);
+            Assert::IsTrue(warnings.empty());
             image.hasSidecarCel = true;
             image.x = 3;
             image.y = -1;
-            sci::Result<std::vector<uint8_t>> imported = cli::MakeViewImportData(sciVersion2, data, *description, used, { image }, cli::PicImportPalette(), allow, warnings);
+            sci::Result<std::vector<uint8_t>> imported = cli::MakeViewImportData(sciVersion2, data, *description, used, { image }, cli::PicImportPalette(), cli::ViewImportChecks(), warnings);
 
             Assert::IsFalse(noCel.has_value());
-            Assert::IsTrue(Has(noCel.error().message, "image: a cel can change its size only with its [[cel]] of a .toml file"), Wide(noCel.error().message).c_str());
+            Assert::IsTrue(Has(noCel.error().message, "image has 2 x 3 pixels, and cel 1 of loop 0 has 4 x 2: a cel can change its size only with its [[cel]] in a .toml file"), Wide(noCel.error().message).c_str());
             AssertOk(imported);
             sci::Result<ViewDescription> after = DescribeView(sciVersion2, *imported);
             AssertOk(after);
@@ -2459,7 +2488,9 @@ namespace UnitTests
             sci::Result<std::vector<uint8_t>> pixels = GetViewCelPixels(sciVersion2, *imported, 0, 1);
             AssertOk(pixels);
             Assert::IsTrue(image.image.pixels == *pixels);
-            Assert::IsTrue(warnings.empty());
+            const sierraview::MadeCel &old = made.loops[0].cels[1];
+            Assert::AreEqual(size_t(1), warnings.size());
+            Assert::AreEqual(fmt::format("image: cel 1 of loop 0 changes its size from 4 x 2 to 2 x 3 pixels, and its placement from {0},{1} to 3,-1", old.x, old.y), warnings[0]);
         }
 
         // The new bytes of an SCI2 view, with no game: the pixels go into
@@ -2483,7 +2514,7 @@ namespace UnitTests
             image.image.pixels[3] = 77;
             std::vector<std::string> warnings;
 
-            sci::Result<std::vector<uint8_t>> imported = cli::MakeViewImportData(sciVersion2, data, *description, used, { image }, cli::PicImportPalette(), cli::ViewImportAllow(), warnings);
+            sci::Result<std::vector<uint8_t>> imported = cli::MakeViewImportData(sciVersion2, data, *description, used, { image }, cli::PicImportPalette(), cli::ViewImportChecks(), warnings);
 
             AssertOk(imported);
             Assert::AreEqual(2, (int)(*imported)[5]);
@@ -2999,8 +3030,8 @@ namespace UnitTests
             Assert::IsTrue(Has(helpAdd.out, "--view") && Has(helpAdd.out, "--from") && Has(helpAdd.out, "--replace") && Has(helpAdd.out, "--allow-unused-indices") && Has(helpAdd.out, "--out-dir") &&
                 Has(helpAdd.out, "scic view add"), Wide(helpAdd.out).c_str());
             cli::StringConsole helpImport = Expect(0, { "help", "view", "import" });
-            Assert::IsTrue(Has(helpImport.out, "--in-dir") && Has(helpImport.out, "--loop") && Has(helpImport.out, "--palette-range") && Has(helpImport.out, "--allow-skip-changes") &&
-                Has(helpImport.out, "--allow-size-changes") && Has(helpImport.out, "scic view import"), Wide(helpImport.out).c_str());
+            Assert::IsTrue(Has(helpImport.out, "--in-dir") && Has(helpImport.out, "--loop") && Has(helpImport.out, "--palette-range") && Has(helpImport.out, "--preserve-shape") &&
+                !Has(helpImport.out, "--allow-skip-changes") && Has(helpImport.out, "scic view import"), Wide(helpImport.out).c_str());
             cli::StringConsole helpExport = Expect(0, { "help", "view", "export" });
             Assert::IsTrue(Has(helpExport.out, "--view") && Has(helpExport.out, "--all") && Has(helpExport.out, "--out-dir") && Has(helpExport.out, "scic view export"), Wide(helpExport.out).c_str());
         }

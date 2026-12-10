@@ -1389,7 +1389,7 @@ Rules:
 scic view import C:\Games\LSL6 --in-dir C:\work\views --out-dir C:\work\patches
 scic view import C:\Games\LSL6 --view 600 --loop 0 --cel 3 --image C:\work\600.l0.c3.bmp --out-dir C:\work\patches
 scic view import C:\Games\LSL6 --in-dir C:\work\views --palette replace --palette-range 80-235 --out-dir C:\work\patches
-scic view import C:\Games\LSL6 --in-dir C:\work\outlined --allow-skip-changes --allow-size-changes --out-dir C:\work\patches
+scic view import C:\Games\LSL6 --in-dir C:\work\cleaned --preserve-shape --out-dir C:\work\patches
 ```
 
 Purpose: put the changed images of `view export` back into the views, as
@@ -1402,9 +1402,10 @@ game does not change. The images come in one of two ways:
   `.toml` file gives a view (`[source] view`) and the BMP file of each cel
   (`file` of a `[[cel]]`, with its `loop` and `cel`). A `[[cel]]` with no
   `file` keeps its pixels. A `[source] crc32` that is not the CRC-32 of the
-  view in the game gives a warning. The other keys are not used (but see
-  `--allow-size-changes`), but each must have its type and a value in its
-  range.
+  view in the game gives a warning. The `width`, `height`, `x` and `y` of a
+  `[[cel]]` with a `file` give the size and the placement of its cel (see
+  the checks below). The other keys are not used, but each must have its
+  type and a value in its range.
 - `--view <view> --image <file>`, with `--loop` and `--cel` (default 0):
   one image for one cel.
 
@@ -1430,8 +1431,8 @@ How a view changes (`ReplaceViewCelPixels`, `Src\Resources\ViewImage.h`):
   fits in place (else the shortest form). The new bytes must read back
   with the new pixels (also through the SCI2 row tables) and with the same
   loops, placements, skip colours and palette.
-- A cel of a new size (`--allow-size-changes`) gets the size and the
-  placement in bytes 0 to 7 of its header, and is encoded again for its
+- A cel of a new size (with `--in-dir`, without `--preserve-shape`) gets
+  the size and the placement in bytes 0 to 7 of its header, and is encoded again for its
   size: its new data takes the place of the old data when it fits there
   (for SCI2, with a row table of no more rows), else it goes after the end
   of the view. A raw cel of a new size gets the size of its pixels in
@@ -1461,28 +1462,36 @@ How a view changes (`ReplaceViewCelPixels`, `Src\Resources\ViewImage.h`):
 
 The checks of a view, all before its patch file is written:
 
-- Each image is an 8-bit BMP file that is not compressed, with the width
-  and the height of its cel. `--allow-size-changes` (only with `--in-dir`)
-  turns off the size check: each cel with an image gets the width and the
-  height of its image and the `x` and `y` of its `[[cel]]`, also a cel
-  whose size does not change (a missing `x` or `y` key keeps the value of
-  the cel). Nothing moves a sprite of a new size for you: the `.toml` file
-  of `export` has the old placement, and the tool that grows a cel must
-  give the placement that keeps the sprite where it was (for example `y`
-  + 1 for a ring of 1 pixel around it). The `width` and the `height` of the
+- Each image is an 8-bit BMP file that is not compressed. With `--in-dir`,
+  each cel with an image gets the width and the height of its image and
+  the `x` and `y` of its `[[cel]]`, also a cel whose size does not change
+  (a missing `x` or `y` key keeps the value of the cel). A cel that changes
+  its size or its placement gives a warning that says from what to what.
+  Nothing moves a sprite of a new size for you: the `.toml` file of
+  `export` has the old placement, and the tool that grows a cel must give
+  the placement that keeps the sprite where it was (for example `y` + 1
+  for a ring of 1 pixel around it). The `width` and the `height` of the
   `[[cel]]`, when they are not 0, must be the size of the image (the
-  `.toml` file of `export` has the old size: give the new one, or 0). An
-  SCI1.1 cel gets no new `y` below 0 (ScummVM reads it as `y` + 255, as
-  Sierra's tools wrote it) and no size of more than 32767 pixels
-  (Unsupported).
+  `.toml` file of `export` has the old size: give the new one, or 0). So
+  an image that an editor cropped or padded by mistake still fails, as its
+  `.toml` file has the old size. An SCI1.1 cel gets no new `y` below 0
+  (ScummVM reads it as `y` + 255, as Sierra's tools wrote it) and no size
+  of more than 32767 pixels (Unsupported). One image (`--image`) has no
+  `[[cel]]` to give a placement, so it must have the size of its cel, and
+  the cel keeps its placement.
+- `--preserve-shape` makes the import strict: each image must have the
+  width and the height of its cel, each cel keeps its placement (the `x`
+  and `y` of the `.toml` file are not used), and a pixel has the skip
+  colour of the cel where the cel has it, and nowhere else. Use it for a
+  clean-up of the colours only: it catches an editor that fills the
+  transparent pixels with a colour, or that moves them.
 - The view stores the cel: a loop that mirrors another loop stores none
   (the error names the loop to give the image to), and one image is for
   one cel.
-- A pixel has the skip colour of the cel where the cel has it, and nowhere
-  else. `--allow-skip-changes` turns this check off (for example for an
-  outline on the transparent pixels around a sprite), and so does a new
-  size of the cel. The default stays strict, as it catches the mistakes of
-  a clean-up of the pixels.
+- Without `--preserve-shape`, a pixel can change to or from the skip
+  colour of its cel (for example for an outline on the transparent pixels
+  around a sprite). Each cel of the same size with such pixels gives a
+  warning with their number and the first of them.
 - Each other pixel is an entry that the view or palette 999 marks as used
   (`used` of the `.toml` file). The error names the entries.
   `--allow-unused-indices` makes it a warning.
@@ -1494,7 +1503,7 @@ Rules:
 
 - It needs `--in-dir`, or `--view` with `--image`, not both. `--loop` and
   `--cel` go with `--image`. `--palette-range` and `--palette replace` go
-  together. `--allow-size-changes` needs `--in-dir` (exit 2).
+  together.
 - `--out-dir` has the rules of `pic export` (exit 3 or 2). The folder of
   `--in-dir` must exist (exit 3) and have a `.toml` file (exit 2).
 - Each view runs in its own exception boundary: a view that fails a check
