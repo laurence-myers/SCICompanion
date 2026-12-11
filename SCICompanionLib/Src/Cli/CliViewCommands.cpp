@@ -665,8 +665,36 @@ namespace cli
         return ExitCodeForFacts(facts);
     }
 
+    namespace
+    {
+        // The warning for the pixels of an image that change to or from the
+        // skip colour of a cel of the same size, or "" when none does.
+        std::string SkipChangesText(const std::string &imagePath, const std::string &celText, uint8_t skipColor, int width, const std::vector<uint8_t> &oldPixels, const std::vector<uint8_t> &newPixels)
+        {
+            size_t changes = 0;
+            size_t first = 0;
+            for (size_t i = 0; i < newPixels.size(); i++)
+            {
+                if ((oldPixels[i] == skipColor) != (newPixels[i] == skipColor))
+                {
+                    if (changes == 0)
+                    {
+                        first = i;
+                    }
+                    changes++;
+                }
+            }
+            if (changes == 0)
+            {
+                return "";
+            }
+            return fmt::format("{0}: {1} to or from the skip colour {2} of {3} (the first at {4},{5})", imagePath,
+                (changes == 1) ? std::string("1 pixel changes") : fmt::format("{0} pixels change", changes), (int)skipColor, celText, first % (size_t)width, first / (size_t)width);
+        }
+    }
+
     sci::Result<std::vector<uint8_t>> MakeViewImportData(const SCIVersion &version, const std::vector<uint8_t> &data, const ViewDescription &description, const std::array<bool, 256> &usedEntries,
-        const std::vector<ViewImportImage> &images, const PicImportPalette &palette, bool allowUnusedEntries, std::vector<std::string> &warnings)
+        const std::vector<ViewImportImage> &images, const PicImportPalette &palette, const ViewImportChecks &checks, std::vector<std::string> &warnings)
     {
         SCI_TRY_ASSIGN(std::vector<std::vector<uint8_t>> oldPixels, GetAllViewCelPixels(version, data));
         std::vector<ViewCelPixels> cels;
@@ -689,12 +717,42 @@ namespace cli
             {
                 return sci::Fail(sci::ErrorCode::Usage, fmt::format("two images are for {0}", celText));
             }
-            if ((image.image.width != cel->width) || (image.image.height != cel->height))
+            const bool sameSize = (image.image.width == cel->width) && (image.image.height == cel->height);
+            const std::string sizeText = fmt::format("{0} has {1} x {2} pixels, and {3} has {4} x {5}", image.name, image.image.width, image.image.height, celText, cel->width, cel->height);
+            // A cel gets a new size and placement only from its [[cel]].
+            const bool newSize = !checks.preserveShape && image.hasSidecarCel;
+            if (checks.preserveShape)
             {
-                return sci::Fail(sci::ErrorCode::Usage, fmt::format("{0} has {1} x {2} pixels, and {3} has {4} x {5}", image.name, image.image.width, image.image.height, celText, cel->width, cel->height));
+                if (!sameSize)
+                {
+                    return sci::Fail(sci::ErrorCode::Usage, sizeText + " (--preserve-shape keeps the size of each cel)");
+                }
+            }
+            else if (!image.hasSidecarCel)
+            {
+                if (!sameSize)
+                {
+                    return sci::Fail(sci::ErrorCode::Usage, sizeText + ": a cel can change its size only with its [[cel]] in a .toml file (--in-dir), which gives its placement");
+                }
+            }
+            else if (((image.width != 0) && (image.width != image.image.width)) || ((image.height != 0) && (image.height != image.image.height)))
+            {
+                return sci::Fail(sci::ErrorCode::Usage, fmt::format("{0} has {1} x {2} pixels, and its [[cel]] in the .toml file has {3} x {4}", image.name, image.image.width, image.image.height, image.width, image.height));
             }
             const size_t index = (size_t)(cel - description.cels.data());
-            SCI_TRY(CheckImportPixels(image.name, celText, "view", cel->skipColor, cel->width, oldPixels[index], image.image.pixels, usedEntries, allowUnusedEntries, warnings));
+            // The skip check compares the pixels with themselves when it is
+            // off: then only the check of the used entries is left.
+            const bool skipCheck = sameSize && checks.preserveShape;
+            const std::vector<uint8_t> &before = skipCheck ? oldPixels[index] : image.image.pixels;
+            SCI_TRY(CheckImportPixels(image.name, celText, "view", cel->skipColor, image.image.width, before, image.image.pixels, usedEntries, checks.allowUnusedEntries, warnings));
+            if (sameSize && !checks.preserveShape)
+            {
+                const std::string skipText = SkipChangesText(image.name, celText, cel->skipColor, image.image.width, oldPixels[index], image.image.pixels);
+                if (!skipText.empty())
+                {
+                    warnings.push_back(skipText);
+                }
+            }
             if (palette.replace)
             {
                 if (image.image.colorCount <= palette.last)
@@ -708,6 +766,26 @@ namespace cli
             pixels.loop = image.loop;
             pixels.cel = image.cel;
             pixels.pixels = image.image.pixels;
+            if (newSize)
+            {
+                pixels.newSize = true;
+                pixels.width = image.image.width;
+                pixels.height = image.image.height;
+                // A key that the [[cel]] does not have keeps the placement.
+                pixels.x = image.hasX ? image.x : cel->x;
+                pixels.y = image.hasY ? image.y : cel->y;
+                const bool moved = (pixels.x != cel->x) || (pixels.y != cel->y);
+                const std::string placeText = fmt::format("its placement from {0},{1} to {2},{3}", cel->x, cel->y, pixels.x, pixels.y);
+                if (!sameSize)
+                {
+                    warnings.push_back(fmt::format("{0}: {1} changes its size from {2} x {3} to {4} x {5} pixels{6}", image.name, celText, cel->width, cel->height, pixels.width, pixels.height,
+                        moved ? ", and " + placeText : fmt::format(", and keeps its placement {0},{1}", cel->x, cel->y)));
+                }
+                else if (moved)
+                {
+                    warnings.push_back(fmt::format("{0}: {1} changes {2}", image.name, celText, placeText));
+                }
+            }
             cels.push_back(std::move(pixels));
         }
 
@@ -744,6 +822,14 @@ namespace cli
             int loop = 0;
             int cel = 0;
             std::string imagePath;
+            // The [[cel]] of a .toml file: its size and its placement.
+            bool hasSidecarCel = false;
+            int width = 0;
+            int height = 0;
+            int x = 0;
+            int y = 0;
+            bool hasX = false;
+            bool hasY = false;
         };
 
         // The images of an import for one view.
@@ -792,6 +878,13 @@ namespace cli
                     importCel.loop = cel.loop;
                     importCel.cel = cel.cel;
                     importCel.imagePath = folder + "\\" + cel.file;
+                    importCel.hasSidecarCel = true;
+                    importCel.width = cel.width;
+                    importCel.height = cel.height;
+                    importCel.x = cel.x;
+                    importCel.y = cel.y;
+                    importCel.hasX = cel.hasX;
+                    importCel.hasY = cel.hasY;
                     job.cels.push_back(importCel);
                 }
             }
@@ -802,7 +895,7 @@ namespace cli
         // change. Usage for a sidecar file that names no image file; Format
         // for a view that a reader repaired while its resource was read
         // (DescribeView gives Format for a repair of the reader of the view).
-        sci::Result<std::vector<uint8_t>> MakeImportedView(GameSession &session, const ViewImportJob &job, const PicImportPalette &palette, bool allowUnused, CliOutput &output, bool &unchanged)
+        sci::Result<std::vector<uint8_t>> MakeImportedView(GameSession &session, const ViewImportJob &job, const PicImportPalette &palette, const ViewImportChecks &checks, CliOutput &output, bool &unchanged)
         {
             const std::string viewText = ViewText(job.number);
             if (job.cels.empty())
@@ -849,13 +942,20 @@ namespace cli
                 image.loop = importCel.loop;
                 image.cel = importCel.cel;
                 image.name = importCel.imagePath;
+                image.hasSidecarCel = importCel.hasSidecarCel;
+                image.width = importCel.width;
+                image.height = importCel.height;
+                image.x = importCel.x;
+                image.y = importCel.y;
+                image.hasX = importCel.hasX;
+                image.hasY = importCel.hasY;
                 SCI_TRY_ASSIGN(image.image, ReadIndexedBmpFile(importCel.imagePath));
                 images.push_back(std::move(image));
             }
             std::vector<std::string> warnings;
             PicImportPalette viewPalette = palette;
             viewPalette.exportColors = ExportColorTable(*merged);
-            sci::Result<std::vector<uint8_t>> made = MakeViewImportData(version, source.data, description, UsedPaletteEntries(*merged), images, viewPalette, allowUnused, warnings);
+            sci::Result<std::vector<uint8_t>> made = MakeViewImportData(version, source.data, description, UsedPaletteEntries(*merged), images, viewPalette, checks, warnings);
             for (const std::string &warning : warnings)
             {
                 output.Warning(viewText + ": " + warning);
@@ -868,7 +968,7 @@ namespace cli
             return data;
         }
 
-        sci::Status ImportView(GameSession &session, const ViewImportJob &job, const PicImportPalette &palette, bool allowUnused, const std::string &outDir, bool dryRun, CliOutput &output, ViewImportResult &result)
+        sci::Status ImportView(GameSession &session, const ViewImportJob &job, const PicImportPalette &palette, const ViewImportChecks &checks, const std::string &outDir, bool dryRun, CliOutput &output, ViewImportResult &result)
         {
             const std::string viewText = ViewText(job.number);
             const std::string path = outDir + "\\" + GetFileNameFor(ResourceType::View, job.number, NoBase36, session.Version());
@@ -877,7 +977,7 @@ namespace cli
             // old patch file also after an exception.
             sci::Result<std::vector<uint8_t>> made = sci::Guard("importing " + viewText, [&]() -> sci::Result<std::vector<uint8_t>>
             {
-                return MakeImportedView(session, job, palette, allowUnused, output, unchanged);
+                return MakeImportedView(session, job, palette, checks, output, unchanged);
             });
             if (!made)
             {
@@ -912,6 +1012,9 @@ namespace cli
         {
             return sci::Fail(sci::ErrorCode::Usage, "--palette replace needs --palette-range first-last, two entries of 0 to 255 (for example 80-235)");
         }
+        ViewImportChecks checks;
+        checks.allowUnusedEntries = options.allowUnusedIndices;
+        checks.preserveShape = options.preserveShape;
 
         // A job, or the sidecar file that gives it (read in the exception
         // boundary of its view).
@@ -999,7 +1102,7 @@ namespace cli
                 {
                     return sci::Fail(sci::ErrorCode::Usage, fmt::format("the view is in two .toml files of the input folder; the second is {0}", work.sidecarPath));
                 }
-                return ImportView(session, work.job, palette, options.allowUnusedIndices, outDir, common.dryRun, output, result);
+                return ImportView(session, work.job, palette, checks, outDir, common.dryRun, output, result);
             });
             if (!status)
             {

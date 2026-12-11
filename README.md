@@ -21,7 +21,10 @@ modernizing the build. Broad highlights since the previous release:
   the palette entries of the game, with a `.toml` file of the facts of
   each view. `scic view import` puts the changed images back and writes
   each view as a patch file; the view changes in place, so the bytes that
-  SCI Companion does not change stay as Sierra wrote them. `scic view add`
+  SCI Companion does not change stay as Sierra wrote them. A sprite can get
+  new transparent pixels, and with `--in-dir` a new cel size and placement
+  (for example an outline around it); each such change is a warning, and
+  `--preserve-shape` makes it an error. `scic view add`
   makes a new view from files of the same form, and writes it as a patch
   file. `scic view remove` takes views out of the game: each copy, or only
   the patch files.

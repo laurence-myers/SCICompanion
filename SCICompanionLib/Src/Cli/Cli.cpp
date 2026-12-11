@@ -320,6 +320,7 @@ namespace cli
             ->check(CLI::IsMember({ "keep", "replace" }));
         CLI::Option *importViewRangeOption = viewImport->add_option("--palette-range", viewImportOptions.paletteRange, "With --palette replace: the palette entries that get new colours, as first-last (for example 80-235).");
         viewImport->add_flag("--allow-unused-indices", viewImportOptions.allowUnusedIndices, "A pixel with a palette entry that the view and palette 999 do not mark as used is a warning, not an error.");
+        viewImport->add_flag("--preserve-shape", viewImportOptions.preserveShape, "Each image must have the size of its cel, and the pixels of the skip colour of the cel must stay where they are; each cel keeps its placement. Without it, a pixel can change to or from the skip colour (for example an outline around a sprite), and with --in-dir a cel gets the size of its image and the x and y of its [[cel]] in the .toml file (a missing key keeps the value of the cel; a width and a height there that are not 0 must be the size of the image). Each such change is a warning.");
         CLI::Option *importViewOutDirOption = viewImport->add_option("--out-dir", viewImportOptions.outDir, "The folder for the patch files. It must exist, and it must not be the game folder or a folder inside it.")->required();
 
         CLI::App *viewAdd = view->add_subcommand("add", "Make a new view of SCI1.1 or SCI2 from a .toml file of the form of scic view export and the 8-bit BMP files of its cels, and write it as a patch file into a folder. The game does not change.");

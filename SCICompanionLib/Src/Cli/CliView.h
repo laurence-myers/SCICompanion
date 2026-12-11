@@ -86,6 +86,27 @@ namespace cli
         // The name of the image in a message: the path of its file.
         std::string name;
         IndexedBmp image;
+        // The [[cel]] of the image in a .toml file: its size (0: that of the
+        // image) and its placement (with no x or no y key: hasX or hasY is
+        // false, and the cel keeps that value).
+        bool hasSidecarCel = false;
+        int width = 0;
+        int height = 0;
+        int x = 0;
+        int y = 0;
+        bool hasX = true;
+        bool hasY = true;
+    };
+
+    // The checks of view import that an option changes.
+    struct ViewImportChecks
+    {
+        // A pixel with an entry that is not used is a warning, not an error
+        // (--allow-unused-indices).
+        bool allowUnusedEntries = false;
+        // Each cel keeps its size and its placement, and the pixels of its
+        // skip colour stay where they are (--preserve-shape).
+        bool preserveShape = false;
     };
 
     // The bytes of a view with the pixels of the images in its cels, and,
@@ -97,12 +118,23 @@ namespace cli
     // changes:
     //  - the view stores the cel (a loop that mirrors another loop stores
     //    none), and one image is for one cel;
-    //  - the image has the width and the height of the cel;
-    //  - a pixel has the skip colour of the cel where the cel has it, and
-    //    nowhere else (CheckImportPixels);
+    //  - an image with its [[cel]] (hasSidecarCel) can have another size
+    //    than its cel, and a width and a height of the [[cel]] that are not
+    //    0 must be the size of the image: the cel gets the size of the image
+    //    and the placement (x, y) of the [[cel]], also when its size does
+    //    not change (ViewCelPixels::newSize; a key that the [[cel]] does not
+    //    have keeps the value of the cel), and the loops that mirror its
+    //    loop show it so too. A cel that changes its size or its placement
+    //    gives a warning. An image with no [[cel]], and each image with
+    //    checks.preserveShape, must have the width and the height of its
+    //    cel, and the cel keeps its placement;
+    //  - with checks.preserveShape, a pixel has the skip colour of the cel
+    //    where the cel has it, and nowhere else (CheckImportPixels).
+    //    Without it, pixels of a cel of the same size that change to or
+    //    from the skip colour give a warning;
     //  - each other pixel is an entry of usedEntries (the entries that the
-    //    view or palette 999 marks as used). With allowUnusedEntries this
-    //    is a warning;
+    //    view or palette 999 marks as used). With checks.allowUnusedEntries
+    //    this is a warning;
     //  - with "replace": the colour table of the image has the entries of
     //    the range, and the images have the same colours for the entries
     //    that get them.
@@ -113,7 +145,7 @@ namespace cli
     // palette gives Unsupported. Then the errors of ReplaceViewPaletteColors and
     // ReplaceViewCelPixels. A warning is a text with no view number.
     sci::Result<std::vector<uint8_t>> MakeViewImportData(const SCIVersion &version, const std::vector<uint8_t> &data, const ViewDescription &description, const std::array<bool, 256> &usedEntries,
-        const std::vector<ViewImportImage> &images, const PicImportPalette &palette, bool allowUnusedEntries, std::vector<std::string> &warnings);
+        const std::vector<ViewImportImage> &images, const PicImportPalette &palette, const ViewImportChecks &checks, std::vector<std::string> &warnings);
 
     // The new view (MakeNewViewBytes) of a .toml file of the form of view
     // export and the images of its cels (one ViewImportImage for each
